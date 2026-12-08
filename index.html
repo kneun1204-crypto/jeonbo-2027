@@ -163,10 +163,9 @@
 </div>
 
 <script>
-  const SHEET_ID = "15dAgZ7HMzR9JBKSWmYBCWecHCS7ImjSIbAfgkFTIa2E";
-  const TABS = ["남부", "영종", "북부", "동부", "서해", "검단", "강화"];
-  
-  // 기본 57개 교과 목록 (시트 로딩 전에도 즉시 선택 가능)
+  // ★ 아래 따옴표 안에 Google Apps Script 배포 후 복사한 웹 앱 URL을 붙여넣으세요!
+  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbznhnkncGzpvEqITXtVPkdDGVIVP_4fs7lBog0w0cTXHmrDENr-Xhk-M3SxLkuB28eSDQ/exec";
+
   const DEFAULT_SUBJECTS = [
     "국어","도덕윤리","통합사회","일반사회","지리","역사","수학","통합과학","물리","화학","생물","지구과학",
     "체육","음악","미술","영어","일본어","중국어","독일어","프랑스어","스페인어","한문","정보컴퓨터",
@@ -176,10 +175,10 @@
   ];
 
   let allRecords = [];
-  let selectedRegions = new Set(["동부"]);
+  let availableRegions = [];
+  let selectedRegions = new Set();
   let selectedGun = "ALL";
 
-  // 페이지 열자마자 교과 드롭다운 채우기
   function initDropdown() {
     const sel = document.getElementById("subjectSelect");
     sel.innerHTML = '<option value="">-- 교과 선택 --</option>' +
@@ -190,39 +189,13 @@
     return (str || "").replace(/\s+/g, "");
   }
 
-  function parseCSV(text) {
-    const rows = [];
-    let row = [], cell = "", inQuotes = false;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i], next = text[i + 1];
-      if (ch === '"' && inQuotes && next === '"') { cell += '"'; i++; }
-      else if (ch === '"') { inQuotes = !inQuotes; }
-      else if (ch === ',' && !inQuotes) { row.push(cell.trim()); cell = ""; }
-      else if ((ch === '\n' || ch === '\r') && !inQuotes) {
-        if (ch === '\r' && next === '\n') i++;
-        row.push(cell.trim());
-        rows.push(row);
-        row = []; cell = "";
-      } else { cell += ch; }
-    }
-    if (cell.length > 0 || row.length > 0) { row.push(cell.trim()); rows.push(row); }
-    return rows;
-  }
-
   function toNum(val) {
     if (!val || val === "-" || val === "") return 0;
-    const n = Number(val.replace(/[^0-9.-]/g, ""));
+    const n = Number(String(val).replace(/[^0-9.-]/g, ""));
     return isNaN(n) ? 0 : n;
   }
 
-  async function fetchSheetTab(tabName) {
-    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const csv = await res.text();
-    const rows = parseCSV(csv);
-
-    // 공백 제거 후 '국어'와 '수학'이 포함된 헤더 행 찾기
+  function parseTabRows(tabName, rows) {
     let subjRowIdx = rows.findIndex(r => {
       const cleaned = r.map(cleanText);
       return cleaned.includes("국어") && cleaned.includes("수학");
@@ -240,9 +213,9 @@
       const r = rows[i];
       if (!r || r.length < subjStartCol) continue;
 
-      if (r[0]) curCode = r[0].trim();
-      if (r[1]) curSchool = r[1].replace(/\n/g, " ").trim();
-      if (r[2]) curGun = r[2].trim();
+      if (r[0]) curCode = String(r[0]).trim();
+      if (r[1]) curSchool = String(r[1]).replace(/\n/g, " ").trim();
+      if (r[2]) curGun = String(r[2]).trim();
 
       const category = cleanText(r[3]);
       const reason = cleanText(r[4]);
@@ -269,7 +242,7 @@
         } else if (category === "최대가능소요" || reason === "최대가능소요") {
           entry.data[subj].max = val;
         } else if (val !== 0 && r[4]) {
-          entry.data[subj].reasons.push(`${r[4].replace(/\n/g, " ")}: ${val}`);
+          entry.data[subj].reasons.push(`${String(r[4]).replace(/\n/g, " ")}: ${val}`);
         }
       }
     }
@@ -292,44 +265,49 @@
   async function loadAllSheets() {
     const banner = document.getElementById("errorBanner");
     banner.style.display = "none";
-    document.getElementById("lastUpdated").textContent = "시트 데이터 동기화 중...";
 
-    let errorCount = 0;
-    const results = await Promise.all(
-      TABS.map(t => fetchSheetTab(t).catch(err => {
-        errorCount++;
-        return [];
-      }))
-    );
-    allRecords = results.flat();
-
-    if (allRecords.length === 0) {
+    if (!SCRIPT_URL.startsWith("https://")) {
       banner.style.display = "block";
-      banner.innerHTML = `
-        <strong>⚠️ 시트 데이터를 불러오지 못했습니다.</strong><br>
-        1) 컴퓨터에서 <code>index.html</code>을 직접 여셨다면 브라우저 보안(CORS) 때문에 차단된 것입니다. <b>GitHub Pages</b>에 올려서 <code>https://...</code> 주소로 접속해 주세요.<br>
-        2) 또는 구글 시트 우측 상단 <b>[공유] → [링크가 있는 모든 사용자 - 뷰어]</b>로 설정되어 있는지 확인해 주세요.
-      `;
-      document.getElementById("lastUpdated").textContent = "연동 대기 중";
+      banner.innerHTML = "⚠️ <code>SCRIPT_URL</code>에 Google Apps Script 웹 앱 주소를 먼저 입력해 주세요.";
       return;
     }
 
-    const availableRegions = [...new Set(allRecords.map(r => r.region))];
-    if (!availableRegions.includes([...selectedRegions][0]) && availableRegions.length > 0) {
-      selectedRegions = new Set([availableRegions[0]]);
-    }
-    renderRegionChips();
+    document.getElementById("lastUpdated").textContent = "시트 데이터 동기화 중...";
 
-    const now = new Date();
-    document.getElementById("lastUpdated").textContent =
-      `시트에서 불러온 시각: ${now.toLocaleTimeString('ko-KR')}`;
-    render();
+    try {
+      const res = await fetch(SCRIPT_URL);
+      if (!res.ok) throw new Error("Apps Script 응답 오류");
+      const sheetsObj = await res.json();
+
+      allRecords = [];
+      availableRegions = [];
+
+      Object.entries(sheetsObj).forEach(([tabName, rows]) => {
+        const records = parseTabRows(tabName, rows);
+        if (records.length > 0) {
+          availableRegions.push(tabName);
+          allRecords.push(...records);
+        }
+      });
+
+      if (selectedRegions.size === 0 && availableRegions.length > 0) {
+        selectedRegions.add(availableRegions[0]);
+      }
+      renderRegionChips();
+
+      const now = new Date();
+      document.getElementById("lastUpdated").textContent =
+        `시트에서 불러온 시각: ${now.toLocaleTimeString('ko-KR')}`;
+      render();
+    } catch (e) {
+      banner.style.display = "block";
+      banner.innerHTML = "⚠️ 데이터를 가져오지 못했습니다. Apps Script 배포 시 액세스 권한이 <b>[모든 사용자]</b>로 되어 있는지 확인해 주세요.";
+      document.getElementById("lastUpdated").textContent = "연동 오류";
+    }
   }
 
   function renderRegionChips() {
-    const availableRegions = [...new Set(allRecords.map(r => r.region))];
-    const list = availableRegions.length > 0 ? availableRegions : TABS;
-    document.getElementById("regionChips").innerHTML = list.map(reg => `
+    document.getElementById("regionChips").innerHTML = availableRegions.map(reg => `
       <div class="chip ${selectedRegions.has(reg) ? 'active' : ''}" onclick="toggleRegion('${reg}')">${reg}</div>
     `).join("");
   }
@@ -394,7 +372,6 @@
   }
 
   initDropdown();
-  renderRegionChips();
   loadAllSheets();
   setInterval(loadAllSheets, 180000);
 </script>
